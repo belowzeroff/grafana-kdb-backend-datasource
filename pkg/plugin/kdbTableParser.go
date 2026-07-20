@@ -30,17 +30,17 @@ func stringParser(data *kdb.K) ([]string, error) {
 	return stringArray, nil
 }
 
-func standardColumnParser(inputData *kdb.K) interface{} {
+func standardColumnParser(inputData *kdb.K) (interface{}, error) {
 
 	switch {
 	case inputData.Type == kdb.K0:
 		stringColumn, err := stringParser(inputData)
 		if err != nil {
-			//return nil, fmt.Errorf("The following column: %v return this error: %v", columnName, err)
+			return nil, err
 		}
-		return stringColumn
+		return stringColumn, nil
 	case inputData.Type == kdb.KC:
-		return charParser(inputData)
+		return charParser(inputData), nil
 
 	case inputData.Type == kdb.KN:
 		//timespan
@@ -49,7 +49,7 @@ func standardColumnParser(inputData *kdb.K) interface{} {
 		for i, dur := range durArr {
 			durIntArr[i] = int64(dur)
 		}
-		return durIntArr
+		return durIntArr, nil
 
 	case inputData.Type == kdb.KT:
 		//Time
@@ -59,7 +59,7 @@ func standardColumnParser(inputData *kdb.K) interface{} {
 			timeArr[index] = int32(time.Time(entry).Hour()*3600000 + time.Time(entry).Minute()*60000 + time.Time(entry).Second()*1000 + time.Time(entry).Nanosecond()/1000000)
 
 		}
-		return timeArr
+		return timeArr, nil
 
 	case inputData.Type == kdb.UU:
 		//GUID
@@ -70,7 +70,7 @@ func standardColumnParser(inputData *kdb.K) interface{} {
 			guidArr[i] = entry.String()
 		}
 
-		return guidArr
+		return guidArr, nil
 
 	case inputData.Type == kdb.KU:
 		//Minute
@@ -79,7 +79,7 @@ func standardColumnParser(inputData *kdb.K) interface{} {
 		for index, entry := range minArr {
 			minTimeArr[index] = int32(time.Time(entry).Minute() + time.Time(entry).Hour()*60)
 		}
-		return minTimeArr
+		return minTimeArr, nil
 
 	case inputData.Type == kdb.KV:
 		//Second
@@ -88,7 +88,7 @@ func standardColumnParser(inputData *kdb.K) interface{} {
 		for index, entry := range secArr {
 			secTimeArr[index] = int32(time.Time(entry).Second() + time.Time(entry).Minute()*60 + time.Time(entry).Hour()*3600)
 		}
-		return secTimeArr
+		return secTimeArr, nil
 
 	case inputData.Type == kdb.KM:
 		// Month
@@ -97,10 +97,10 @@ func standardColumnParser(inputData *kdb.K) interface{} {
 		for index, val := range monthArr {
 			monthIntArr[index] = int32(val)
 		}
-		return monthIntArr
+		return monthIntArr, nil
 
 	default:
-		return inputData.Data
+		return inputData.Data, nil
 	}
 }
 
@@ -110,7 +110,11 @@ func ParseSimpleKdbTable(res *kdb.K) (*data.Frame, error) {
 	tabData := kdbTable.Data
 
 	for colIndex, columnName := range kdbTable.Columns {
-		frame.Fields = append(frame.Fields, data.NewField(columnName, nil, standardColumnParser(tabData[colIndex])))
+		colData, err := standardColumnParser(tabData[colIndex])
+		if err != nil {
+			return nil, fmt.Errorf("Error parsing column '%v': %v", columnName, err)
+		}
+		frame.Fields = append(frame.Fields, data.NewField(columnName, nil, colData))
 
 	}
 	return frame, nil
@@ -161,7 +165,10 @@ func ParseGroupedKdbTable(res *kdb.K, includeKeys bool) ([]*data.Frame, error) {
 						dat = charParser(KObj)
 					}
 				case KObj.Type > kdb.K0:
-					dat = standardColumnParser(KObj)
+					dat, err = standardColumnParser(KObj)
+					if err != nil {
+						return nil, fmt.Errorf("Error parsing column '%v': %v", colName, err)
+					}
 				case KObj.Type == kdb.K0:
 					stringColumn, err := stringParser(KObj)
 					if err != nil {
@@ -178,20 +185,21 @@ func ParseGroupedKdbTable(res *kdb.K, includeKeys bool) ([]*data.Frame, error) {
 }
 
 func parseFrameName(key *kdb.K) string {
-	// handling for homogenous dictionaries
 	var frameNameArray []string
 	if key.Type != kdb.K0 {
+		// homogeneous dictionary: iterate using kdb Index method for safe access
 		if key.Type == kdb.KC {
-			for _, l := range key.Data.([]interface{}) {
-				frameNameArray = append(frameNameArray, string(l.(byte)))
+			// char vector: iterate byte by byte
+			for i := 0; i < key.Len(); i++ {
+				frameNameArray = append(frameNameArray, string(key.Index(i).(byte)))
 			}
 		} else {
-			for _, val := range key.Data.([]interface{}) {
-				frameNameArray = append(frameNameArray, fmt.Sprint(val))
+			for i := 0; i < key.Len(); i++ {
+				frameNameArray = append(frameNameArray, fmt.Sprint(key.Index(i)))
 			}
 		}
-		// handling for heterogenous dictionaries
 	} else {
+		// heterogeneous dictionary
 		for _, obj := range key.Data.([]*kdb.K) {
 			if obj.Type == -kdb.KC {
 				frameNameArray = append(frameNameArray, string(obj.Data.(byte)))
@@ -200,7 +208,6 @@ func parseFrameName(key *kdb.K) string {
 			}
 		}
 	}
-	// concat all key strings together
 	return strings.Join(frameNameArray, " - ")
 }
 
@@ -308,6 +315,10 @@ func correctedTableIndex(tbl kdb.Table, i int) kdb.Dict {
 	d.Value = &kdb.K{kdb.K0, kdb.NONE, vslice}
 	for ci := range tbl.Columns {
 		kd := correctedIndex(tbl.Data[ci], i)
+		if kd == nil {
+			vslice[ci] = &kdb.K{kdb.K0, kdb.NONE, nil}
+			continue
+		}
 		vslice[ci] = kd.(*kdb.K)
 	}
 	return d

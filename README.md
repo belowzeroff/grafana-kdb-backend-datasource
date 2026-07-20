@@ -79,7 +79,7 @@ Query variables can also take in other variables as part of the query which they
 
 ## Security <a name="security"></a>
 By default we pass an empty `""` string for both the username and password, these can be overridden in the datasource settings.
-TLS is also supported - enable with the `TLS Client Auth` switch. Enter the client TLS key and client TLS cert into the fields provided. To skip server vertification of the TLS certificate use the `Skip TLS Verify` switch. A custom Certificate Authority certificate can be used if the `With CA Cert` switch is enabled - use if the kdb+ datasource is running a custom-signed certificate.
+TLS is also supported - enable with the `TLS Client Auth` switch. Enter the client TLS key and client TLS cert into the fields provided. To skip server verification of the TLS certificate use the `Skip TLS Verify` switch. A custom Certificate Authority certificate can be used if the `With CA Cert` switch is enabled - use if the kdb+ datasource is running a custom-signed certificate.
 
 ## kdb+ Queries <a name="kdb"></a>
 The queries are passed to kdb+ as a two item synchronous query (will be evaluated by `.z.pg`) in the following kdb+ form:

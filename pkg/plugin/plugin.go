@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -54,7 +55,7 @@ type KdbDatasource struct {
 	Port                int    `json:"port"`
 	Timeout             string `json:"timeout"`
 	WithTls             bool   `json:"withTLS"`
-	SkipVertifyTLS      bool   `json:"skipVerifyTLS"`
+	SkipVerifyTLS      bool   `json:"skipVerifyTLS"`
 	WithCACert          bool   `json:"withCACert"`
 	user                string
 	pass                string
@@ -70,12 +71,25 @@ type KdbDatasource struct {
 	syncResChan         chan *kdbSyncRes
 	kdbSyncQueryCounter uint32
 	IsOpen              bool
+	isOpenMu            sync.Mutex
 	KdbHandleListener   func()
 	RunKdbQuerySync     func(*kdb.K, time.Duration) (*kdb.K, error)
 	OpenConnection      func() error
 	CloseConnection     func() error
 	WriteConnection     func(kdb.ReqType, *kdb.K) error
 	ReadConnection      func() (*kdb.K, kdb.ReqType, error)
+}
+
+func (d *KdbDatasource) setOpen(v bool) {
+	d.isOpenMu.Lock()
+	d.IsOpen = v
+	d.isOpenMu.Unlock()
+}
+
+func (d *KdbDatasource) getOpen() bool {
+	d.isOpenMu.Lock()
+	defer d.isOpenMu.Unlock()
+	return d.IsOpen
 }
 
 // NewKdbDatasource creates a new datasource instance.
@@ -120,7 +134,7 @@ func NewKdbDatasource(settings backend.DataSourceInstanceSettings) (instancemgmt
 		}
 		client.TlsKey = tlsKey
 
-		if client.SkipVertifyTLS {
+		if client.SkipVerifyTLS {
 			log.DefaultLogger.Debug("New kdb+ datasource config setup to skip TLS verification")
 		}
 
@@ -145,7 +159,7 @@ func NewKdbDatasource(settings backend.DataSourceInstanceSettings) (instancemgmt
 		}
 
 		tlsServerConfig.Certificates = []tls.Certificate{cert}
-		tlsServerConfig.InsecureSkipVerify = client.SkipVertifyTLS
+		tlsServerConfig.InsecureSkipVerify = client.SkipVerifyTLS
 		client.TlsServerConfig = tlsServerConfig
 	}
 	timeOutDuration, err := time.ParseDuration(client.Timeout + "ms")
@@ -156,7 +170,7 @@ func NewKdbDatasource(settings backend.DataSourceInstanceSettings) (instancemgmt
 	client.DialTimeout = timeOutDuration
 	// Set IPC handler functions
 	client.setupKdbConnectionHandlers()
-	client.IsOpen = false
+	client.setOpen(false)
 
 	// make channel for synchronous queries
 	log.DefaultLogger.Info("Making synchronous query channel")
@@ -179,7 +193,7 @@ func NewKdbDatasource(settings backend.DataSourceInstanceSettings) (instancemgmt
 
 func (d *KdbDatasource) Dispose() {
 	log.DefaultLogger.Debug("Dispose called")
-	if d.IsOpen {
+	if d.getOpen() {
 		log.DefaultLogger.Debug("Handle open when dispose called, closing handle")
 		err := d.CloseConnection()
 		if err != nil {
@@ -190,6 +204,9 @@ func (d *KdbDatasource) Dispose() {
 	close(d.signals)
 	close(d.syncQueue)
 	close(d.syncResChan)
+	if d.rawReadChan != nil {
+		close(d.rawReadChan)
+	}
 }
 
 func (d *KdbDatasource) openConnection() error {
@@ -209,7 +226,7 @@ func (d *KdbDatasource) openConnection() error {
 	}
 	log.DefaultLogger.Info(fmt.Sprintf("Dialled %s:%v successfully", d.Host, d.Port))
 	d.KdbHandle = conn
-	d.IsOpen = true
+	d.setOpen(true)
 
 	// making raw read channel
 	log.DefaultLogger.Debug("Making raw response channel")
@@ -222,9 +239,8 @@ func (d *KdbDatasource) openConnection() error {
 }
 
 func (d *KdbDatasource) closeConnection() error {
-	if !d.IsOpen {
+	if !d.getOpen() {
 		log.DefaultLogger.Debug(fmt.Sprintf("Connection to %s:%v already closed (hint: potentially closed at remote end?)", d.Host, d.Port))
-		close(d.rawReadChan)
 		return nil
 	}
 	log.DefaultLogger.Info(fmt.Sprintf("Closing connection to %s:%v ...", d.Host, d.Port))
@@ -232,8 +248,7 @@ func (d *KdbDatasource) closeConnection() error {
 	if err != nil {
 		log.DefaultLogger.Error(fmt.Sprintf("Error closing handle to %s:%v ...", d.Host, d.Port))
 	}
-	d.IsOpen = false
-	close(d.rawReadChan)
+	d.setOpen(false)
 	return err
 }
 
@@ -252,7 +267,7 @@ func (d *KdbDatasource) query(_ context.Context, pCtx backend.PluginContext, que
 	response := backend.DataResponse{}
 	err := json.Unmarshal(query.JSON, &MyQuery)
 	if err != nil {
-		log.DefaultLogger.Error("Error decoding query and field -%s", err.Error())
+		log.DefaultLogger.Error("Error decoding query and field", "error", err.Error())
 		response.Error = err
 		return response
 	}
@@ -361,7 +376,7 @@ func (d *KdbDatasource) CheckHealth(_ context.Context, req *backend.CheckHealthR
 
 	if val == 2 {
 		status = backend.HealthStatusOk
-		message = "kdb+ connected succesfully"
+		message = "kdb+ connected successfully"
 
 	} else {
 		status = backend.HealthStatusError
