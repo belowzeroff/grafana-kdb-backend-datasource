@@ -60,7 +60,7 @@ func (d *KdbDatasource) syncQueryRunner() {
 			}
 		case query := <-d.syncQueue:
 			// If handle isn't open, attempt to open
-			if !d.IsOpen {
+			if !d.getOpen() {
 				log.DefaultLogger.Debug("Handle not open, opening new handle...")
 				err = d.OpenConnection()
 				// Return error if unable to open handle
@@ -95,7 +95,7 @@ func (d *KdbDatasource) syncQueryRunner() {
 
 func (d *KdbDatasource) kdbHandleListener() {
 	for {
-		if !d.IsOpen {
+		if !d.getOpen() {
 			log.DefaultLogger.Debug("Handle not open, kdbHandleListener returning...")
 			return
 		}
@@ -104,9 +104,9 @@ func (d *KdbDatasource) kdbHandleListener() {
 			log.DefaultLogger.Debug(err.Error())
 			if strings.Contains(err.Error(), kdbEOF) {
 				log.DefaultLogger.Debug("Handle read error, publishing error and returning from kdbHandleListener")
-				if d.IsOpen {
+				if d.getOpen() {
 					log.DefaultLogger.Debug("d.IsOpen inside kdbHandleListener, publishing read error to kdbRawRead channel")
-					d.IsOpen = false
+					d.setOpen(false)
 					d.rawReadChan <- &kdbRawRead{result: res, err: err}
 				}
 				return
