@@ -21,8 +21,7 @@ export class DataSource extends DataSourceWithBackend<MyQuery, MyDataSourceOptio
     let timeout = parseInt(query.timeOut, 10)
     const body: any = {
       queries: [
-        { datasourceId:this.id,
-          orgId: this.id,
+        { datasourceId: this.id,
           queryText: query.queryText ? templateSrv.replace(query.queryText) : '',
           timeOut: timeout,
         }

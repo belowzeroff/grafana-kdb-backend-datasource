@@ -24,11 +24,11 @@ type TestServerCfg struct {
 
 func getConfig() (TestServerCfg, error) {
 	f, err := os.Open("../../test/testConfig.csv")
-	defer f.Close()
 	cfg := TestServerCfg{}
 	if err != nil {
 		return cfg, err
 	}
+	defer f.Close()
 	data, err := csv.NewReader(f).ReadAll()
 	if err != nil {
 		return cfg, err

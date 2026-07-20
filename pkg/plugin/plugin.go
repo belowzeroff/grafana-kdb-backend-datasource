@@ -252,7 +252,7 @@ func (d *KdbDatasource) query(_ context.Context, pCtx backend.PluginContext, que
 	response := backend.DataResponse{}
 	err := json.Unmarshal(query.JSON, &MyQuery)
 	if err != nil {
-		log.DefaultLogger.Error("Error decoding query and field -%s", err.Error())
+		log.DefaultLogger.Error("Error decoding query and field", "error", err.Error())
 		response.Error = err
 		return response
 	}
